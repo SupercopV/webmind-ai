@@ -1,0 +1,20 @@
+[
+  {
+    "chunk_index": 0,
+    "source_url": "https://docs.python.org/3/tutorial/venv.html",
+    "title": "Virtual Environments and Packages - Python Documentation",
+    "text": "Python applications will often use packages and modules that don't come as part of the standard library. Applications will sometimes need a specific version of a library, because the application may require that a particular bug has been fixed or the application may be written using an obsolete version of the library's interface. This means it may not be possible for one Python installation to meet the requirements of every application. If application A needs version 1.0 of a particular module but application B needs version 2.0, then the requirements are in conflict and installing either version 1.0 or 2.0 will leave one application unable to run. The solution for this problem is to create a virtual environment, a self-contained directory tree that contains a Python installation for a particular version of Python, plus a number of additional packages. Different applications can then use different virtual environments. To resolve the earlier example of conflicting requirements, application A can have its own virtual environment with version 1.0 installed while application B has another virtual environment with version 2.0. If application B requires a library be upgraded to version 3.0, this will not affect application A's environment."
+  },
+  {
+    "chunk_index": 0,
+    "source_url": "https://docs.python.org/3/tutorial/index.html",
+    "title": "The Python Tutorial - Python Documentation",
+    "text": "Python is an easy to learn, powerful programming language. It has efficient high-level data structures and a simple but effective approach to object-oriented programming. Python's elegant syntax and dynamic typing, together with its interpreted nature, make it an ideal language for scripting and rapid application development in many areas on most platforms. The Python interpreter and the extensive standard library are freely available in source or binary form for all major platforms from the Python Web site, https://www.python.org/, and may be freely distributed. The same site also contains distributions of and pointers to many free third party Python modules, programs and tools, and additional documentation. The Python interpreter is easily extended with new functions and data types implemented in C or C++ (or other languages callable from C). Python is also suitable as an extension language for customizable applications. This tutorial does not attempt to be comprehensive and cover every single feature, or even every commonly used feature. Instead, it introduces many of Python's most noteworthy features, and will give you a good idea of the language's flavor and style. After reading it, you will be able to read and write Python modules and programs, and you will be ready to learn more about the various Python library modules described in The Python Standard Library."
+  },
+  {
+    "chunk_index": 0,
+    "source_url": "https://docs.python.org/3/about.html",
+    "title": "About Python documentation - Python Documentation",
+    "text": "Python's documentation is generated from reStructuredText sources using Sphinx, a document generator. Sphinx reads these text files and formats them into HTML pages for browser viewing, PDF files for printing, or EPUB files for e-readers. The documentation is written using light-weight markup syntax, which makes it simple to write and update. High quality documentation has always been a key feature of Python, contributing significantly to its rapid adoption and the growth of the Python user community. The documentation contains references, tutorials, setup instructions, library guides, and how-tos. It is updated continuously alongside Python language releases to ensure accuracy."
+  }
+]
