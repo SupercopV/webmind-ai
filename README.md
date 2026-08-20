@@ -13,8 +13,8 @@ The project is built specifically to address Render Free Tier memory and CPU con
    - Robust SSRF guards to block queries resolving private networks (localhost, Docker subnet ranges, AWS metadata instances, private class blocks).
    
 2. **Local Vector Search System**:
-   - Embeds text chunks via `SentenceTransformer` (`all-MiniLM-L6-v2`) lazy loaded in memory (Singleton Pattern).
-   - Generates and writes FAISS flat indexes (`IndexFlatL2`) and content dictionaries to local disk spaces.
+   - WebMind AI uses a lightweight TF-IDF vectorization pipeline for memory-efficient deployment on free-tier infrastructure while retaining FAISS-based semantic-style retrieval and the full LangGraph + Groq RAG workflow.
+   - Generates and writes L2-normalized TF-IDF vector coordinates and stores them in FAISS inner product indexes (`IndexFlatIP`) cached on local disk spaces.
 
 3. **LangGraph Agent Workflow**:
    - Structured 4-stage StateGraph flow:
@@ -34,7 +34,7 @@ The project is built specifically to address Render Free Tier memory and CPU con
 ## Technology Stack
 
 - **Backend**: Python 3, Django, Django Rest Framework (CORS enabled, DRF AnonRate throttling enabled)
-- **Vector Core**: FAISS, SentenceTransformers (`all-MiniLM-L6-v2`), LangChain, LangGraph
+- **Vector Core**: FAISS, `scikit-learn` (TF-IDF Vectorizer), LangChain, LangGraph
 - **AI Backend**: ChatGroq (Llama-3.1-8b-instant)
 - **Frontend**: React 19 (Vite), Tailwind CSS v3, Axios, Lucide React icons
 
@@ -74,9 +74,9 @@ The project is built specifically to address Render Free Tier memory and CPU con
    python manage.py migrate
    ```
 
-6. Run the local backend test suite (11 unit tests covering routing, crawlers, and views):
+6. Run the local backend test suite (15 unit tests covering routing, crawlers, TF-IDF vectorization, FAISS Inner Product indexing, and error handling views):
    ```bash
-   python manage.py test api
+   python backend/manage.py test api
    ```
 
 7. Run the development server:

@@ -28,16 +28,18 @@ def analyze_worker(analysis_id, url):
     analysis.status = 'processing'
     analysis.save()
     
-    logger.info(f"analyze_worker: Starting background analysis worker for URL: {url} (ID: {analysis_id})")
+    logger.info(f"[WebMind] Crawl started for: {url}")
     
     try:
         # Crawl website (limit 5 pages)
-        logger.info(f"analyze_worker: Initializing safety crawler for: {url}")
         pages = crawl_website(url, max_pages=5)
+        logger.info(f"[WebMind] Pages crawled: {len(pages)}")
+        
         if not pages:
             raise ValueError("We couldn't find enough readable content on this page.")
             
-        logger.info(f"analyze_worker: Crawler finished. Crawled {len(pages)} pages successfully.")
+        total_chars = sum(len(page['text']) for page in pages)
+        logger.info(f"[WebMind] Characters extracted: {total_chars}")
         
         # Serialize sources and setup SQLite tables
         sources_created = []
@@ -52,22 +54,21 @@ def analyze_worker(analysis_id, url):
         logger.info(f"analyze_worker: Registered {len(sources_created)} source records in SQLite database.")
             
         # Embed and index FAISS (Thread-locked to prevent OOM)
-        logger.info(f"analyze_worker: Requesting thread lock for FAISS indexing...")
         with emb_lock:
-            logger.info(f"analyze_worker: Lock acquired. Computing embeddings and saving FAISS index...")
             chunk_count = FAISSVectorStore.save_index(analysis_id, pages)
-            logger.info(f"analyze_worker: Index compiled. Releasing thread lock.")
             
         analysis.title = pages[0]['title'][:500] if pages[0]['title'] else url
         analysis.page_count = len(pages)
         analysis.chunk_count = chunk_count
         analysis.status = 'completed'
+        analysis.error_message = None
         analysis.save()
-        logger.info(f"analyze_worker: Analysis {analysis_id} completed successfully.")
         
     except Exception as e:
-        logger.error(f"analyze_worker: Analysis {analysis_id} failed: {str(e)}")
+        err_msg = str(e)
+        logger.error(f"[WebMind] Analysis failed: {err_msg}")
         analysis.status = 'failed'
+        analysis.error_message = err_msg
         analysis.save()
 
 @api_view(['GET'])
@@ -92,15 +93,13 @@ def analyze_website_view(request):
     
     if not url:
         return Response({"error": "Please enter a valid website URL."}, status=status.HTTP_400_BAD_REQUEST)
-        
+    
     # Standard security protocols: reject private IPs/SSRF attempts
     is_safe, error_msg = check_ssrf_safety(url)
     if not is_safe:
         return Response({"error": error_msg}, status=status.HTTP_400_BAD_REQUEST)
         
     try:
-        # Check limit: maximum analyses per session / system limit
-        # Instantiating DB object
         analysis = Analysis.objects.create(url=url, status='pending')
         
         # Recruiter instant demo bypass
@@ -114,15 +113,24 @@ def analyze_website_view(request):
                     url=page['url'],
                     title=page['title']
                 )
-            # Run FAISS indexing synchronously (pre-seeded, very fast)
-            chunk_count = seed_demo_data(analysis.id)
             
-            analysis.title = "Virtual Environments and Packages - Python Documentation"
-            analysis.page_count = len(PYTHON_DOCS_DEMO_PAGES)
-            analysis.chunk_count = chunk_count
-            analysis.status = 'completed'
-            analysis.save()
-            
+            try:
+                # Run FAISS indexing synchronously (pre-seeded, very fast)
+                chunk_count = seed_demo_data(analysis.id)
+                
+                analysis.title = "Virtual Environments and Packages - Python Documentation"
+                analysis.page_count = len(PYTHON_DOCS_DEMO_PAGES)
+                analysis.chunk_count = chunk_count
+                analysis.status = 'completed'
+                analysis.error_message = None
+                analysis.save()
+            except Exception as e:
+                err_msg = str(e)
+                logger.error(f"[WebMind] Demo seeding failed: {err_msg}")
+                analysis.status = 'failed'
+                analysis.error_message = err_msg
+                analysis.save()
+                
             serializer = AnalysisSerializer(analysis)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
             

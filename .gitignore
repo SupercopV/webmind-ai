@@ -1,0 +1,32 @@
+# Virtual Environment
+venv/
+.venv/
+env/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local Settings / Secrets
+.env
+.env.local
+
+# Databases
+*.sqlite3
+
+# Local Scraping / Storage
+backend/storage/
+backend/db.sqlite3
+
+# Node Dependencies & Build Output
+node_modules/
+dist/
+build/
+.cache/
+.parcel-cache/
+.eslintcache/
+
+# OS Files
+.DS_Store
+Thumbs.db

@@ -2,70 +2,25 @@ import os
 import json
 import shutil
 import logging
+import pickle
+import numpy as np
+import faiss
 from django.conf import settings
+from sklearn.feature_extraction.text import TfidfVectorizer
 
-# Setup simple logger
 logger = logging.getLogger(__name__)
-
-# Track loaded model to prevent duplicate loading
-_embedding_model = None
-
-def get_embedding_model():
-    """
-    Lazy loader for SentenceTransformer. 
-    Keeps it cached in-memory and prints/logs system diagnostics.
-    """
-    global _embedding_model
-    if _embedding_model is None:
-        import time
-        logger.info("Initializing SentenceTransformer 'all-MiniLM-L6-v2'...")
-        start_time = time.time()
-        
-        # Load local transformers library
-        from sentence_transformers import SentenceTransformer
-        _embedding_model = SentenceTransformer('all-MiniLM-L6-v2', device='cpu')
-        
-        duration = time.time() - start_time
-        logger.info(f"Embedding model loaded successfully in {duration:.2f} seconds.")
-    return _embedding_model
-
-def chunk_text(text, chunk_size=300, overlap=50):
-    """
-    Split text into words blocks with overlap.
-    """
-    words = text.split()
-    chunks = []
-    
-    if len(words) <= chunk_size:
-        return [" ".join(words)]
-        
-    i = 0
-    while i < len(words):
-        chunk_words = words[i:i + chunk_size]
-        chunk_str = " ".join(chunk_words)
-        if chunk_str.strip():
-            chunks.append(chunk_str)
-        if i + chunk_size >= len(words):
-            break
-        i += chunk_size - overlap
-        
-    return chunks
 
 class FAISSVectorStore:
     @staticmethod
     def _get_analysis_dir(analysis_id):
-        # Convert UUID to str
         return os.path.join(settings.FAISS_STORAGE_DIR, str(analysis_id))
 
     @classmethod
     def save_index(cls, analysis_id, pages):
         """
-        Chunks pages, embeds, creates index, and saves to file.
-        pages list is like: [{'url': ..., 'title': ..., 'text': ...}]
+        Chunks pages, fits a TfidfVectorizer, embeds them, normalizes vectors,
+        stores them in faiss.IndexFlatIP, and saves vectorizer+metadata.
         """
-        import faiss
-        import numpy as np
-        
         analysis_dir = cls._get_analysis_dir(analysis_id)
         os.makedirs(analysis_dir, exist_ok=True)
         
@@ -89,65 +44,77 @@ class FAISSVectorStore:
         if not texts_to_embed:
             raise ValueError("No read content found to index.")
             
-        logger.info(f"save_index: Chunking documents complete. Extracted {len(texts_to_embed)} semantic context units/chunks total.")
-            
-        # 2. Embed content
-        import time
-        model = get_embedding_model()
-        logger.info(f"save_index: Executing SentenceTransformer embedding computation via CPU for {len(texts_to_embed)} chunks...")
-        start_embed_time = time.time()
-        # encode returns numpy array of shape (N, 384)
-        embeddings = model.encode(texts_to_embed, show_progress_bar=False)
-        embeddings = np.array(embeddings, dtype='float32')
-        logger.info(f"save_index: Computed embeddings successfully in {time.time() - start_embed_time:.2f} seconds.")
+        logger.info(f"[WebMind] Chunks created: {len(texts_to_embed)}")
+        logger.info("[WebMind] TF-IDF vectorization started")
         
-        # 3. Create FAISS index L2
-        logger.info(f"save_index: Ingesting embeddings into FAISS IndexFlatL2...")
+        # 2. Fit TF-IDF Vectorizer
+        vectorizer = TfidfVectorizer(stop_words='english', norm='l2')
+        X = vectorizer.fit_transform(texts_to_embed)
+        
+        # Convert to float32 dense representation
+        embeddings = X.toarray().astype('float32')
+        
+        # L2-normalize vectors (redundant since vectorizer has norm='l2', but safe)
+        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        embeddings = embeddings / norms
+        
+        logger.info("[WebMind] TF-IDF vectorization completed")
+        
+        # 3. Create FAISS index L2 / IP
+        logger.info("[WebMind] FAISS index created")
         dimension = embeddings.shape[1]
-        index = faiss.IndexFlatL2(dimension)
+        index = faiss.IndexFlatIP(dimension)
         index.add(embeddings)
         
         # 4. Save to files
-        logger.info(f"save_index: Writing FAISS index binary to: {os.path.join(analysis_dir, 'index.faiss')}")
+        logger.info("[WebMind] Index persistence started")
         faiss.write_index(index, os.path.join(analysis_dir, "index.faiss"))
         
         with open(os.path.join(analysis_dir, "chunks.json"), "w", encoding="utf-8") as f:
             json.dump(chunks_metadata, f, ensure_ascii=False, indent=2)
             
+        with open(os.path.join(analysis_dir, "tfidf.pkl"), "wb") as f:
+            pickle.dump(vectorizer, f)
+            
+        logger.info("[WebMind] Analysis completed")
         return len(chunks_metadata)
 
     @classmethod
     def search(cls, analysis_id, query_text, k=4):
         """
-        Loads FAISS index for analysis_id, embeds query, returns top k matching chunks.
-        Returns: list: [{'text': ..., 'source_url': ..., 'title': ..., 'distance': ...}]
+        Loads FAISS index and TF-IDF vectorizer, embeds query, normalizes,
+        performs Inner Product search.
         """
-        import faiss
-        import numpy as np
-        
         analysis_dir = cls._get_analysis_dir(analysis_id)
         index_path = os.path.join(analysis_dir, "index.faiss")
         chunks_path = os.path.join(analysis_dir, "chunks.json")
+        tfidf_path = os.path.join(analysis_dir, "tfidf.pkl")
         
-        if not os.path.exists(index_path) or not os.path.exists(chunks_path):
+        if not os.path.exists(index_path) or not os.path.exists(chunks_path) or not os.path.exists(tfidf_path):
             raise FileNotFoundError("Vector index not found. Please analyze the website again.")
             
-        # 1. Load index and chunks
+        # 1. Load objects
         index = faiss.read_index(index_path)
         with open(chunks_path, "r", encoding="utf-8") as f:
             chunks_metadata = json.load(f)
+        with open(tfidf_path, "rb") as f:
+            vectorizer = pickle.load(f)
             
         # 2. Embed query
-        model = get_embedding_model()
-        query_embed = model.encode([query_text], show_progress_bar=False)
-        query_embed = np.array(query_embed, dtype='float32')
+        query_matrix = vectorizer.transform([query_text])
+        query_embed = query_matrix.toarray().astype('float32')
         
-        # 3. Search index
+        # L2 normalize
+        norms = np.linalg.norm(query_embed, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        query_embed = query_embed / norms
+        
+        # 3. Search Index
         distances, indices = index.search(query_embed, k)
         
         results = []
         for dist, idx in zip(distances[0], indices[0]):
-            # -1 signifies no match
             if idx != -1 and idx < len(chunks_metadata):
                 chunk = chunks_metadata[idx].copy()
                 chunk['distance'] = float(dist)
@@ -160,6 +127,26 @@ class FAISSVectorStore:
         analysis_dir = cls._get_analysis_dir(analysis_id)
         if os.path.exists(analysis_dir):
             shutil.rmtree(analysis_dir)
+
+# Helper function chunk_text
+def chunk_text(text, chunk_size=300, overlap=50):
+    words = text.split()
+    chunks = []
+    
+    if len(words) <= chunk_size:
+        return [" ".join(words)]
+        
+    i = 0
+    while i < len(words):
+        chunk_words = words[i:i + chunk_size]
+        chunk_str = " ".join(chunk_words)
+        if chunk_str.strip():
+            chunks.append(chunk_str)
+        if i + chunk_size >= len(words):
+            break
+        i += chunk_size - overlap
+        
+    return chunks
 
 # Static documents representing python docs for cold-starts/Try Demo
 PYTHON_DOCS_DEMO_PAGES = [
@@ -197,10 +184,6 @@ The documentation contains references, tutorials, setup instructions, library gu
 ]
 
 def seed_demo_data(analysis_id):
-    """
-    Automatically creates the demonstration FAISS index in the storage dir.
-    Guarantees Try Demo works instantly.
-    """
     logger.info(f"Seeding Python Docs demo data for analysis_id {analysis_id}...")
     num_chunks = FAISSVectorStore.save_index(analysis_id, PYTHON_DOCS_DEMO_PAGES)
     logger.info(f"Python Docs demo data indexed successfully with {num_chunks} chunks.")

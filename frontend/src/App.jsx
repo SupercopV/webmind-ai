@@ -40,6 +40,7 @@ export default function App() {
   const [pipelineLogs, setPipelineLogs] = useState([]);
   const [selectedCitation, setSelectedCitation] = useState(null);
   const chatEndRef = useRef(null);
+  const pollStartRef = useRef(null);
 
   // Ping backend on boot
   useEffect(() => {
@@ -55,7 +56,20 @@ export default function App() {
   useEffect(() => {
     let intervalId;
     if (analysisId && (crawlStatus === 'connecting' || crawlStatus === 'scraping' || crawlStatus === 'indexing')) {
+      if (!pollStartRef.current) {
+        pollStartRef.current = Date.now();
+      }
+      
       intervalId = setInterval(() => {
+        // Check timeout (120s limit)
+        const elapsed = (Date.now() - pollStartRef.current) / 1000;
+        if (elapsed > 120) {
+          setCrawlStatus('failed');
+          setCrawlError("Analysis timed out. Please try again.");
+          pollStartRef.current = null;
+          return;
+        }
+
         axios.get(`${API_BASE}/analyze/${analysisId}/`)
           .then((res) => {
             const data = res.data;
@@ -64,6 +78,7 @@ export default function App() {
             if (data.status === 'completed') {
               setCrawlStatus('completed');
               setCrawlProgress(100);
+              pollStartRef.current = null;
               // Fetch sources
               fetchSources(analysisId);
               // Set initial message
@@ -78,19 +93,26 @@ export default function App() {
               setActiveTab('dashboard');
             } else if (data.status === 'failed') {
               setCrawlStatus('failed');
-              setCrawlError("Crawling failed. The website might be blocking automated scrapers, or contains zero readable text.");
+              pollStartRef.current = null;
+              setCrawlError(data.error_message ? `Indexing failed: ${data.error_message}` : "Indexing failed. The website might be blocking automated scrapers, or contains zero readable text.");
             } else if (data.status === 'processing') {
-              // Simulating progression ticks
               setCrawlStatus('indexing');
-              setCrawlProgress((prev) => Math.min(prev + 5, 95));
+              if (data.progress) {
+                setCrawlProgress(Math.min(data.progress, 95));
+              } else {
+                setCrawlProgress((prev) => Math.min(prev + 5, 95));
+              }
             }
           })
           .catch((err) => {
             console.error(err);
             setCrawlStatus('failed');
+            pollStartRef.current = null;
             setCrawlError("Server connection error during website analysis.");
           });
       }, 1500);
+    } else {
+      pollStartRef.current = null;
     }
     return () => clearInterval(intervalId);
   }, [analysisId, crawlStatus]);

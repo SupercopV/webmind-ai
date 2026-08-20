@@ -200,3 +200,120 @@ class APITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['answer'], "Grounded agent response.")
         self.assertEqual(len(response.data['activity']), 3)
+
+
+class TFIDFFAISSTests(TestCase):
+    """
+    Tests for TF-IDF Vectorization and FAISS IndexFlatIP indexing and search.
+    """
+    def test_tfidf_and_faiss_lifecycle(self):
+        import numpy as np
+        import faiss
+        import pickle
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        
+        # Test documents
+        documents = [
+            {"text": "Python is a high-level programming language.", "title": "Doc 1", "url": "http://example.com/1"},
+            {"text": "Django is a Python web framework.", "title": "Doc 2", "url": "http://example.com/2"},
+            {"text": "FAISS is a library for efficient similarity search.", "title": "Doc 3", "url": "http://example.com/3"}
+        ]
+        
+        # Vocab and fitting
+        texts = [doc["text"] for doc in documents]
+        vectorizer = TfidfVectorizer(stop_words='english', norm='l2')
+        X = vectorizer.fit_transform(texts)
+        embeddings = X.toarray().astype('float32')
+        
+        # Assert L2 norm is 1
+        norms = np.linalg.norm(embeddings, axis=1)
+        for norm in norms:
+            if norm > 0:
+                self.assertAlmostEqual(norm, 1.0, places=5)
+                
+        # Index FlatIP
+        dimension = embeddings.shape[1]
+        index = faiss.IndexFlatIP(dimension)
+        index.add(embeddings)
+        self.assertEqual(index.ntotal, 3)
+        
+        # Search query
+        query_text = "python programming"
+        query_matrix = vectorizer.transform([query_text])
+        query_embed = query_matrix.toarray().astype('float32')
+        q_norm = np.linalg.norm(query_embed, axis=1)
+        if q_norm[0] > 0:
+            query_embed = query_embed / q_norm[0]
+            
+        distances, indices = index.search(query_embed, 1)
+        # Should match Doc 1
+        self.assertEqual(indices[0][0], 0)
+        
+        # Persistence
+        temp_pkl_path = "tmp_tfidf.pkl"
+        with open(temp_pkl_path, "wb") as f:
+            pickle.dump(vectorizer, f)
+            
+        self.assertTrue(os.path.exists(temp_pkl_path))
+        
+        # Reload
+        with open(temp_pkl_path, "rb") as f:
+            loaded_vectorizer = pickle.load(f)
+        os.remove(temp_pkl_path)
+        
+        new_q_mat = loaded_vectorizer.transform([query_text])
+        self.assertEqual(new_q_mat.shape, query_matrix.shape)
+
+
+class AnalysisLifecycleTests(APITestCase):
+    """
+    Tests checking serialisation dynamics and worker statuses.
+    """
+    def test_serializer_fields(self):
+        from api.serializers import AnalysisSerializer
+        analysis = Analysis.objects.create(
+            url="https://example.com",
+            title="Temp Title",
+            status="processing"
+        )
+        serializer = AnalysisSerializer(analysis)
+        data = serializer.data
+        self.assertEqual(data['status'], 'processing')
+        self.assertEqual(data['progress'], 50)
+        self.assertEqual(data['message'], 'Indexing website...')
+        self.assertIsNone(data['error_message'])
+
+    def test_failed_analysis_stores_error(self):
+        # Create failed analysis
+        analysis = Analysis.objects.create(
+            url="https://example.com",
+            title="Temp Title",
+            status="failed",
+            error_message="Connection aborted by target host."
+        )
+        from api.serializers import AnalysisSerializer
+        serializer = AnalysisSerializer(analysis)
+        data = serializer.data
+        self.assertEqual(data['status'], 'failed')
+        self.assertEqual(data['progress'], 100)
+        self.assertEqual(data['message'], "Connection aborted by target host.")
+        self.assertEqual(data['error_message'], "Connection aborted by target host.")
+
+    @patch('api.views.crawl_website')
+    def test_analyze_worker_failure(self, mock_crawl):
+        # Force crawler exception
+        mock_crawl.side_effect = Exception("Crawler connection timed out")
+        
+        analysis = Analysis.objects.create(
+            url="https://example.com",
+            status="pending"
+        )
+        
+        from api.views import analyze_worker
+        analyze_worker(analysis.id, "https://example.com")
+        
+        # Refresh and check state
+        analysis.refresh_from_db()
+        self.assertEqual(analysis.status, "failed")
+        self.assertEqual(analysis.error_message, "Crawler connection timed out")
+

@@ -18,6 +18,7 @@ class Analysis(models.Model):
     )
     page_count = models.IntegerField(default=0)
     chunk_count = models.IntegerField(default=0)
+    error_message = models.TextField(blank=True, null=True)
 
     class Meta:
         ordering = ['-created_at']
