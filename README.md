@@ -1,6 +1,7 @@
-# WebMind AI — AI Website Research Assistant
+WebMind AI is an AI-powered website research assistant that crawls publicly accessible websites, converts their content into searchable knowledge, performs semantic retrieval using FAISS, and uses a LangGraph-driven workflow with Groq LLMs to generate grounded answers with source references.
 
-WebMind AI is a production-ready, local-first website research and questioning assistant. It addresses the challenge of consuming large volumes of online documentation or web content by allowing users to ingest a target URL, automatically discover and crawl same-domain subpages, extract clean textual content, construct a local vector database, and perform grounded, citation-backed semantic queries through an agentic workflow. 
+It implements the following end-to-end engineering pipeline:
+**URL → Crawl → Extract → Chunk → Embed → FAISS → Retrieve → LangGraph → Groq → Grounded Answer + Sources**
 
 By utilizing a highly optimized, light-weight local CPU retrieval engine alongside remote Large Language Model generation, WebMind AI runs efficiently on restricted cloud environments (such as Render's 512 MB RAM Free Tier) without crashing, precluding the need for costly external vector databases or high-overhead machine learning infrastructures.
 
@@ -65,7 +66,7 @@ LangGraph agent determines the appropriate route (YES: Search / NO: Conversation
         ↓
 Relevant chunks are retrieved from FAISS (top k=4)
         ↓
-Retrieved context is provided to the Groq LLM (llama-3.1-8b-instant)
+Retrieved context is provided to the Groq LLM (llama3-8b-8192)
         ↓
 LLM generates a grounded answer
         ↓
@@ -119,7 +120,7 @@ The application is structured into decoupled core layers:
                              ▼
 ┌─────────────────────────────────────────────────────────┐
 │                       Groq LLM                          │
-│               (llama-3.1-8b-instant)                    │
+│                 (llama3-8b-8192)                        │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -127,7 +128,7 @@ The application is structured into decoupled core layers:
 * **Django REST Backend**: Directs service orchestration, manages database tables (Analysis, Source, ChatMessage), schedules isolated threading loops for non-blocking scraping operations, and serves endpoint response structures.
 * **Embedding/Retrieval Layer**: Combines scikit-learn feature modeling functions with FAISS matrix libraries, storing vectorized outputs locally in folder directories matching UUID IDs.
 * **LangGraph Agent**: Binds LLM actions and lookup tasks in a cyclic state chart. Captures state contexts (questions, search determinations, chunks, response outputs) and updates progress lists.
-* **Groq LLM**: A high-speed inference cloud hosting service configured to invoke `llama-3.1-8b-instant` for routing classifications and final response formulations.
+* **Groq LLM**: A high-speed inference cloud hosting service configured to invoke `llama3-8b-8192` for routing classifications and final response formulations.
 
 ---
 
@@ -185,7 +186,7 @@ graph TD
 | **Embedding Engine** | `scikit-learn` (TF-IDF Vectorizer) | Text vector mapping without GPU/PyTorch RAM footprints |
 | **Orchestration** | LangGraph | StateGraph workflow and agent routing rules |
 | **AI Integration**| ChatGroq (`langchain-groq`) | LLM client connector |
-| **Primary LLM** | `llama-3.1-8b-instant` | Language model for classifications and grounded generations |
+| **Primary LLM** | `llama3-8b-8192` | Language model for classifications and grounded generations |
 
 ---
 

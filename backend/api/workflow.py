@@ -24,7 +24,7 @@ def select_model():
     if not api_key or api_key == "gsk_your_groq_api_key_goes_here":
         raise ValueError("Groq API key is not configured.")
     
-    model_name = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant").strip()
+    model_name = os.environ.get("GROQ_MODEL", "llama3-8b-8192").strip()
     return ChatGroq(
         groq_api_key=api_key,
         model_name=model_name,
@@ -59,7 +59,7 @@ def analyze_node(state: AgentState) -> dict:
         exc_msg = str(e)
         status_code = getattr(e, "status_code", None)
         body = getattr(e, "body", None)
-        model_name = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant").strip()
+        model_name = os.environ.get("GROQ_MODEL", "llama3-8b-8192").strip()
         logger.error(
             f"[WebMind] Groq generation failing in analyze_node. Class: {exc_class}. "
             f"Message: {exc_msg}. Status Code: {status_code}. "
@@ -155,7 +155,7 @@ def generate_node(state: AgentState) -> dict:
         exc_msg = str(e)
         status_code = getattr(e, "status_code", None)
         body = getattr(e, "body", None)
-        model_name = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant").strip()
+        model_name = os.environ.get("GROQ_MODEL", "llama3-8b-8192").strip()
         logger.error(
             f"[WebMind] Groq generation failing in generate_node. Class: {exc_class}. "
             f"Message: {exc_msg}. Status Code: {status_code}. "
