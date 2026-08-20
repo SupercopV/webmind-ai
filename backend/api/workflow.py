@@ -21,8 +21,8 @@ def select_model():
     Otherwise raises ValueError.
     """
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not api_key:
-        raise ValueError("AI service isn't configured. Please add GROQ_API_KEY.")
+    if not api_key or api_key == "gsk_your_groq_api_key_goes_here":
+        raise ValueError("Groq API key is not configured.")
     
     model_name = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant").strip()
     return ChatGroq(
@@ -55,12 +55,17 @@ def analyze_node(state: AgentState) -> dict:
         res_text = response.content.strip().upper()
         need_search = "YES" in res_text
     except Exception as e:
-        logger.error(f"Error in analyze_node routing: {e}")
-        # Propagate config error cleanly
-        if "configured" in str(e) or "GROQ_API_KEY" in str(e):
-            raise e
-        # Otherwise raise server error
-        raise ValueError("The AI service is temporarily unavailable. Please try again.")
+        exc_class = e.__class__.__name__
+        exc_msg = str(e)
+        status_code = getattr(e, "status_code", None)
+        body = getattr(e, "body", None)
+        model_name = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant").strip()
+        logger.error(
+            f"[WebMind] Groq generation failing in analyze_node. Class: {exc_class}. "
+            f"Message: {exc_msg}. Status Code: {status_code}. "
+            f"Error Body: {body}. Model: {model_name}."
+        )
+        raise e
 
     activity.append(f"Routing analysis complete. Website search required: {'Yes' if need_search else 'No'}")
     return {
@@ -146,10 +151,17 @@ def generate_node(state: AgentState) -> dict:
         response = llm.invoke(grounding_prompt)
         answer = response.content
     except Exception as e:
-        logger.error(f"Error in generate_node: {e}")
-        if "configured" in str(e) or "GROQ_API_KEY" in str(e):
-            raise e
-        raise ValueError("The AI service is temporarily unavailable. Please try again.")
+        exc_class = e.__class__.__name__
+        exc_msg = str(e)
+        status_code = getattr(e, "status_code", None)
+        body = getattr(e, "body", None)
+        model_name = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant").strip()
+        logger.error(
+            f"[WebMind] Groq generation failing in generate_node. Class: {exc_class}. "
+            f"Message: {exc_msg}. Status Code: {status_code}. "
+            f"Error Body: {body}. Model: {model_name}."
+        )
+        raise e
         
     activity.append("Response generated successfully")
     return {

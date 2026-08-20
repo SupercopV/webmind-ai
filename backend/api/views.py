@@ -155,6 +155,19 @@ def get_analysis_view(request, id):
     serializer = AnalysisSerializer(analysis)
     return Response(serializer.data)
 
+def map_groq_error(error_msg):
+    err_lower = error_msg.lower()
+    if "configured" in err_lower or "groq api key is not configured" in err_lower:
+        return "Groq API key is not configured.", status.HTTP_503_SERVICE_UNAVAILABLE
+    elif "401" in error_msg or "authentication" in err_lower or "invalid_api_key" in err_lower or "invalid api key" in err_lower:
+        return "Groq authentication failed. Check GROQ_API_KEY.", status.HTTP_401_UNAUTHORIZED
+    elif "429" in error_msg or "rate_limit" in err_lower or "rate limit" in err_lower:
+        return "Groq rate limit reached. Please try again later.", status.HTTP_429_TOO_MANY_REQUESTS
+    elif "400" in error_msg or "404" in error_msg or "model_not_found" in err_lower or "bad request" in err_lower:
+        return "Groq generation failed. Check the backend logs.", status.HTTP_400_BAD_REQUEST
+    else:
+        return "AI generation failed. Please try again.", status.HTTP_500_INTERNAL_SERVER_ERROR
+
 @api_view(['POST'])
 @throttle_classes([AnonRateThrottle])
 def chat_view(request):
@@ -176,7 +189,8 @@ def chat_view(request):
     try:
         llm = select_model()
     except ValueError as val_err:
-        return Response({"error": str(val_err)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        err_out, status_out = map_groq_error(str(val_err))
+        return Response({"error": err_out}, status=status_out)
         
     try:
         # Retrieve context
@@ -228,9 +242,8 @@ def chat_view(request):
         
     except Exception as e:
         logger.error(f"Chat failed: {str(e)}")
-        if "configured" in str(e) or "GROQ_API_KEY" in str(e):
-             return Response({"error": "AI service isn't configured. Please add GROQ_API_KEY."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        return Response({"error": "The AI service is temporarily unavailable. Please try again."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        err_out, status_out = map_groq_error(str(e))
+        return Response({"error": err_out}, status=status_out)
 
 @api_view(['POST'])
 @throttle_classes([AnonRateThrottle])
@@ -253,16 +266,15 @@ def agent_chat_view(request):
     try:
         select_model()
     except ValueError as val_err:
-        # Return exact error response requested
-        return Response({"error": str(val_err)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        err_out, status_out = map_groq_error(str(val_err))
+        return Response({"error": err_out}, status=status_out)
         
     res = run_agent(analysis_id, question)
     
     if not res["success"]:
         err_msg = res.get("error", "Agent execution error")
-        if "configured" in err_msg or "GROQ_API_KEY" in err_msg:
-            return Response({"error": "AI service isn't configured. Please add GROQ_API_KEY."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        return Response({"error": "The AI service is temporarily unavailable. Please try again."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        err_out, status_out = map_groq_error(err_msg)
+        return Response({"error": err_out}, status=status_out)
         
     # Save log
     ChatMessage.objects.create(

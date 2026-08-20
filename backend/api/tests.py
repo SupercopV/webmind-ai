@@ -171,7 +171,7 @@ class APITests(APITestCase):
         })
         
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
-        self.assertIn("AI service isn't configured", response.data['error'])
+        self.assertIn("Groq API key is not configured", response.data['error'])
 
     @patch('api.views.run_agent')
     @patch('api.views.select_model')
@@ -316,4 +316,123 @@ class AnalysisLifecycleTests(APITestCase):
         analysis.refresh_from_db()
         self.assertEqual(analysis.status, "failed")
         self.assertEqual(analysis.error_message, "Crawler connection timed out")
+
+
+class GroqIntegrationTests(APITestCase):
+    """
+    Unit tests covering Chat endpoints, missing key handling, auth failures, 
+    API exceptions, and correct context propagation.
+    """
+    def setUp(self):
+        self.analysis = Analysis.objects.create(
+            url="https://example.com",
+            title="Ingested documentation",
+            status="completed",
+            page_count=2,
+            chunk_count=5
+        )
+
+    @patch('api.views.select_model')
+    def test_missing_groq_api_key(self, mock_select):
+        # ValueError when config key is missing
+        mock_select.side_effect = ValueError("Groq API key is not configured.")
+        
+        # Test regular chat endpoint
+        url_chat = reverse('chat')
+        response_chat = self.client.post(url_chat, {
+            "analysis_id": str(self.analysis.id),
+            "question": "Hello"
+        })
+        self.assertEqual(response_chat.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response_chat.data["error"], "Groq API key is not configured.")
+        
+        # Test agent chat endpoint
+        url_agent = reverse('agent_chat')
+        response_agent = self.client.post(url_agent, {
+            "analysis_id": str(self.analysis.id),
+            "question": "Hello"
+        })
+        self.assertEqual(response_agent.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response_agent.data["error"], "Groq API key is not configured.")
+
+    @patch('api.views.select_model')
+    @patch('api.views.run_agent')
+    def test_groq_auth_failure(self, mock_run_agent, mock_select):
+        # Simulates 401 Unauthorized Error from ChatGroq invoke
+        mock_select.return_value = MagicMock()
+        mock_run_agent.return_value = {
+            "success": False,
+            "error": "Error code: 401 - {'error': {'message': 'Invalid API Key', 'type': 'invalid_request_error', 'code': 'invalid_api_key'}}"
+        }
+        
+        url = reverse('agent_chat')
+        response = self.client.post(url, {
+            "analysis_id": str(self.analysis.id),
+            "question": "Who made Python?"
+        })
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.data["error"], "Groq authentication failed. Check GROQ_API_KEY.")
+
+    @patch('api.views.select_model')
+    @patch('api.views.run_agent')
+    def test_groq_rate_limit(self, mock_run_agent, mock_select):
+        # Simulates 429 Too Many Requests Error
+        mock_select.return_value = MagicMock()
+        mock_run_agent.return_value = {
+            "success": False,
+            "error": "Error code: 429 - {'error': {'message': 'Rate limit reached', 'type': 'rate_limit_error', 'code': 'rate_limit_exceeded'}}"
+        }
+        url = reverse('agent_chat')
+        response = self.client.post(url, {
+            "analysis_id": str(self.analysis.id),
+            "question": "Hello"
+        })
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(response.data["error"], "Groq rate limit reached. Please try again later.")
+
+    @patch('api.views.select_model')
+    @patch('api.views.run_agent')
+    def test_groq_model_not_found(self, mock_run_agent, mock_select):
+        # Simulates 404 Model Not Found Error
+        mock_select.return_value = MagicMock()
+        mock_run_agent.return_value = {
+            "success": False,
+            "error": "Error code: 404 - {'error': {'message': 'The model does not exist', 'type': 'invalid_request_error', 'code': 'model_not_found'}}"
+        }
+        url = reverse('agent_chat')
+        response = self.client.post(url, {
+            "analysis_id": str(self.analysis.id),
+            "question": "Hello"
+        })
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error"], "Groq generation failed. Check the backend logs.")
+
+    @patch('api.workflow.select_model')
+    @patch('api.storage.FAISSVectorStore.search')
+    def test_langgraph_context_passing_and_success(self, mock_faiss_search, mock_select):
+        # Mock Search Result
+        mock_faiss_search.return_value = [{
+            'title': "Python Virtual Env Tutorial",
+            'source_url': "https://docs.python.org/3/tutorial/venv.html",
+            'text': "To create a virtual environment, use standard python -m venv command",
+            'chunk_index': 0
+        }]
+        
+        # Mock ChatGroq
+        mock_llm = MagicMock()
+        mock_res_routing = MagicMock()
+        mock_res_routing.content = "YES" # Force search route
+        mock_res_gen = MagicMock()
+        mock_res_gen.content = "Answer: Run python -m venv to build environments."
+        mock_llm.invoke.side_effect = [mock_res_routing, mock_res_gen]
+        mock_select.return_value = mock_llm
+        
+        from api.workflow import run_agent
+        res = run_agent(self.analysis.id, "How do I create a virtual environment?")
+        
+        self.assertTrue(res["success"])
+        self.assertIn("Run python -m venv", res["answer"])
+        self.assertEqual(len(res["sources"]), 1)
+        self.assertEqual(res["sources"][0]["url"], "https://docs.python.org/3/tutorial/venv.html")
+
 
