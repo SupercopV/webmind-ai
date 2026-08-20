@@ -23,7 +23,7 @@ def get_embedding_model():
         
         # Load local transformers library
         from sentence_transformers import SentenceTransformer
-        _embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
+        _embedding_model = SentenceTransformer('all-MiniLM-L6-v2', device='cpu')
         
         duration = time.time() - start_time
         logger.info(f"Embedding model loaded successfully in {duration:.2f} seconds.")
@@ -89,18 +89,26 @@ class FAISSVectorStore:
         if not texts_to_embed:
             raise ValueError("No read content found to index.")
             
+        logger.info(f"save_index: Chunking documents complete. Extracted {len(texts_to_embed)} semantic context units/chunks total.")
+            
         # 2. Embed content
+        import time
         model = get_embedding_model()
+        logger.info(f"save_index: Executing SentenceTransformer embedding computation via CPU for {len(texts_to_embed)} chunks...")
+        start_embed_time = time.time()
         # encode returns numpy array of shape (N, 384)
         embeddings = model.encode(texts_to_embed, show_progress_bar=False)
         embeddings = np.array(embeddings, dtype='float32')
+        logger.info(f"save_index: Computed embeddings successfully in {time.time() - start_embed_time:.2f} seconds.")
         
         # 3. Create FAISS index L2
+        logger.info(f"save_index: Ingesting embeddings into FAISS IndexFlatL2...")
         dimension = embeddings.shape[1]
         index = faiss.IndexFlatL2(dimension)
         index.add(embeddings)
         
         # 4. Save to files
+        logger.info(f"save_index: Writing FAISS index binary to: {os.path.join(analysis_dir, 'index.faiss')}")
         faiss.write_index(index, os.path.join(analysis_dir, "index.faiss"))
         
         with open(os.path.join(analysis_dir, "chunks.json"), "w", encoding="utf-8") as f:

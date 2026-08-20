@@ -2,8 +2,9 @@ services:
   - type: web
     name: webmind-ai-backend
     env: python
-    buildCommand: "pip install -r backend/requirements.txt && python backend/manage.py migrate"
-    startCommand: "gunicorn --chdir backend webmind.wsgi:application"
+    rootDir: backend
+    buildCommand: "pip install -r requirements.txt && python manage.py migrate"
+    startCommand: "gunicorn webmind.wsgi:application"
     envVars:
       - key: DJANGO_SECRET_KEY
         generateValue: true

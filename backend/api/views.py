@@ -28,12 +28,17 @@ def analyze_worker(analysis_id, url):
     analysis.status = 'processing'
     analysis.save()
     
+    logger.info(f"analyze_worker: Starting background analysis worker for URL: {url} (ID: {analysis_id})")
+    
     try:
         # Crawl website (limit 5 pages)
+        logger.info(f"analyze_worker: Initializing safety crawler for: {url}")
         pages = crawl_website(url, max_pages=5)
         if not pages:
             raise ValueError("We couldn't find enough readable content on this page.")
             
+        logger.info(f"analyze_worker: Crawler finished. Crawled {len(pages)} pages successfully.")
+        
         # Serialize sources and setup SQLite tables
         sources_created = []
         for page in pages:
@@ -44,19 +49,24 @@ def analyze_worker(analysis_id, url):
             )
             sources_created.append(src)
             
+        logger.info(f"analyze_worker: Registered {len(sources_created)} source records in SQLite database.")
+            
         # Embed and index FAISS (Thread-locked to prevent OOM)
+        logger.info(f"analyze_worker: Requesting thread lock for FAISS indexing...")
         with emb_lock:
+            logger.info(f"analyze_worker: Lock acquired. Computing embeddings and saving FAISS index...")
             chunk_count = FAISSVectorStore.save_index(analysis_id, pages)
+            logger.info(f"analyze_worker: Index compiled. Releasing thread lock.")
             
         analysis.title = pages[0]['title'][:500] if pages[0]['title'] else url
         analysis.page_count = len(pages)
         analysis.chunk_count = chunk_count
         analysis.status = 'completed'
         analysis.save()
-        logger.info(f"Analysis {analysis_id} completed successfully.")
+        logger.info(f"analyze_worker: Analysis {analysis_id} completed successfully.")
         
     except Exception as e:
-        logger.error(f"Analysis {analysis_id} failed: {str(e)}")
+        logger.error(f"analyze_worker: Analysis {analysis_id} failed: {str(e)}")
         analysis.status = 'failed'
         analysis.save()
 

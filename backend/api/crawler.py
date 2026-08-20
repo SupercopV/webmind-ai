@@ -4,6 +4,10 @@ import urllib.parse
 import requests
 from bs4 import BeautifulSoup
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 def is_safe_ip(ip_str):
     try:
         ip = ipaddress.ip_address(ip_str)
@@ -44,12 +48,15 @@ def safe_fetch_page(url, timeout=10, max_size=2*1024*1024):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 WebMindAI-Bot/1.0'
     }
     
+    logger.info(f"safe_fetch_page: Starting secure request trace for: {url}")
     # Cap redirects at 5
     for _ in range(5):
         is_safe, error_msg = check_ssrf_safety(current_url)
         if not is_safe:
+            logger.warning(f"safe_fetch_page: SSRF check blocked access to unsafe destination: {current_url}")
             raise ValueError(error_msg)
             
+        logger.info(f"safe_fetch_page: SSRF validation passed for {current_url}. Emitting GET request...")
         # Perform request without following redirect automatically
         response = requests.get(current_url, headers=headers, timeout=timeout, allow_redirects=False, stream=True)
         
@@ -72,14 +79,17 @@ def safe_fetch_page(url, timeout=10, max_size=2*1024*1024):
                 break
             # Resolve relative redirect URLs
             current_url = urllib.parse.urljoin(current_url, next_url)
+            logger.info(f"safe_fetch_page: Following safe redirect destination: {current_url}")
         else:
             # We reached a terminal response
             # Assign decoded content back
+            logger.info(f"safe_fetch_page: Fetch complete. Terminal URL: {response.url} (Status: {response.status_code}, Content Size: {len(content)} bytes)")
             return content.decode('utf-8', errors='replace'), response.url
             
     raise ValueError("Too many redirects.")
 
 def extract_text_and_links(html_content, base_url):
+    logger.info(f"extract_text_and_links: Formatting scraped HTML elements for URL: {base_url}")
     soup = BeautifulSoup(html_content, 'html.parser')
     
     # Extract title
@@ -136,6 +146,7 @@ def extract_text_and_links(html_content, base_url):
     if base_url in links:
         links.remove(base_url)
         
+    logger.info(f"extract_text_and_links: Parsing complete. Extracted text size: {len(cleaned_text)} chars, same-domain sublinks found: {len(links)}")
     return cleaned_text, title, links
 
 def crawl_website(start_url, max_pages=5):
